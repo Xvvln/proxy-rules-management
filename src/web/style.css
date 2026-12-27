@@ -301,13 +301,69 @@ main {
 .rule {
   display: grid;
   align-items: center;
-  grid-template-columns: minmax(0, 1fr) 19% 17% 8% 80px;
+  grid-template-columns: 16px minmax(0, 1fr) 19% 17% 8% 80px;
   gap: 14px;
   padding: 11px 18px;
   min-height: 60px;
 }
 .remote-only .rule {
   grid-template-columns: minmax(0, 1fr) 19% 17% 8%;
+}
+.first-actions {
+  justify-content: center;
+  flex-wrap: wrap;
+  color: var(--fg);
+}
+.rule input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+  accent-color: var(--fg);
+}
+.check-all,
+.rule-check {
+  display: flex;
+  align-items: center;
+}
+.check-all span {
+  display: none;
+}
+.batch-bar,
+.rule-notice {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-block: 1px solid var(--edge);
+  background: var(--soft);
+  font-size: 13px;
+}
+.batch-bar select {
+  margin-left: auto;
+  width: 160px;
+  height: 32px;
+  padding-block: 0;
+}
+.batch-bar button {
+  height: 32px;
+  padding: 0 10px;
+}
+.quick-access {
+  grid-template-columns: minmax(0, 1fr);
+  font-size: 13px;
+}
+.quick-url {
+  user-select: all;
+}
+.quick-access ol {
+  margin: 0;
+  padding-left: 18px;
+}
+.quick-access li + li {
+  margin-top: 8px;
+}
+.quick-access pre {
+  font-size: 12px;
 }
 .rule + .rule,
 .empty {
@@ -626,9 +682,40 @@ pre {
     border: 0;
     border-radius: 0;
   }
+  .table:not(.remote-only) .headings {
+    display: flex;
+    padding: 0;
+    min-height: 34px;
+    background: none;
+  }
+  .headings > span {
+    display: none;
+  }
+  .check-all {
+    gap: 8px;
+    cursor: pointer;
+  }
+  .check-all span {
+    display: inline;
+  }
+  .rule-check {
+    grid-area: check;
+    align-self: start;
+    padding-top: 3px;
+  }
+  .batch-bar .tools {
+    width: 100%;
+    gap: 6px;
+  }
+  .batch-bar button {
+    flex: 1;
+  }
+  .batch-bar select {
+    max-width: 58%;
+  }
   .rule {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 114px) 64px;
-    grid-template-areas: 'val val switch' 'type policy tools';
+    grid-template-columns: 16px minmax(0, 1fr) minmax(0, 114px) 64px;
+    grid-template-areas: 'check val val switch' 'check type policy tools';
     gap: 5px 8px;
     padding: 12px 0 10px;
   }

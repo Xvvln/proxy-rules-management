@@ -336,3 +336,136 @@ test('native CONNECT sends credentials to the proxy only', async (t) => {
   assert.match(request, /GET \/fixture HTTP/);
   assert.doesNotMatch(request, /Authorization|alice/i);
 });
+
+test('bootstrap requires a web session and commits the whitelist before syncing', async (t) => {
+  const { api, raw, env } = await start(t);
+  const { apiKey } = await api('api-keys', { note: '捷径' });
+  const input = { mode: 'whitelist', sync: true };
+  assert.equal(
+    (await raw('/api/bootstrap', input, 'POST', { cookie: '', authorization: 'Bearer ' + apiKey })).status,
+    403,
+  );
+  env.transport = async (url) =>
+    url.pathname.endsWith('/private.txt') ? new Response('', { status: 503 }) : new Response('example.org');
+  const result = await api('bootstrap', input);
+  assert.deepEqual(result.sync, { succeeded: 1, failed: 1 });
+  const backup = await api('backup');
+  const [direct, proxy, cn] = backup.categories;
+  assert.deepEqual(
+    backup.categories.map((g: { slug: string }) => g.slug),
+    ['personal-direct', 'personal-proxy', 'cn-direct'],
+  );
+  for (const g of backup.categories) assert.ok(g.tokenLinksEnabled && !g.publicLinksEnabled);
+  assert.ok(direct.sortOrder < proxy.sortOrder && proxy.sortOrder < cn.sortOrder);
+  assert.equal(direct.sources.length + proxy.sources.length, 0);
+  assert.deepEqual(
+    cn.sources
+      .map((s: { url: string; syncIntervalMinutes: number }) => [s.url.split('/').pop(), s.syncIntervalMinutes])
+      .sort(),
+    [
+      ['direct.txt', 1440],
+      ['private.txt', 1440],
+    ],
+  );
+  for (const [config, exit] of [
+    [backup.clashConfig, 'AUTO'],
+    [backup.shadowrocketConfig, 'PROXY'],
+  ]) {
+    assert.deepEqual(config.targets, { [direct.id]: 'DIRECT', [proxy.id]: exit, [cn.id]: 'DIRECT' });
+    assert.equal(config.directIp, true);
+    assert.equal(config.fallback, exit);
+  }
+  assert.equal((await api('rules/test', { target: 'example.org' })).first.categoryName, '国内直连');
+  assert.equal((await raw('/api/bootstrap', { mode: 'blacklist' })).status, 409);
+  assert.deepEqual((await api('backup')).categories, backup.categories);
+});
+test('blacklist starts with a single unsynced feed and both clients default to DIRECT', async (t) => {
+  const { api, raw } = await start(t);
+  const results = await Promise.all(
+    ['blacklist', 'blacklist'].map((mode) => raw('/api/bootstrap', { mode, sync: false })),
+  );
+  assert.deepEqual(results.map((r) => r.status).sort(), [201, 409]);
+  const { categories, clashConfig, shadowrocketConfig } = await api('backup');
+  const [direct, proxy, foreign] = categories;
+  assert.equal(foreign.slug, 'global-proxy');
+  assert.equal(foreign.sources.length, 1);
+  assert.equal(foreign.sources[0].url, 'https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/proxy.txt');
+  assert.equal(foreign.sources[0].syncIntervalMinutes, 1440);
+  assert.equal((await api('rules')).rules.length, 0);
+  for (const [config, exit] of [
+    [clashConfig, 'AUTO'],
+    [shadowrocketConfig, 'PROXY'],
+  ]) {
+    assert.deepEqual(config.targets, { [direct.id]: 'DIRECT', [proxy.id]: exit, [foreign.id]: exit });
+    assert.equal(config.directIp, false);
+    assert.equal(config.fallback, 'DIRECT');
+  }
+});
+test('manual batches skip remote rows, unknown IDs and move conflicts without deleting originals', async (t) => {
+  const { api, raw } = await start(t);
+  const {
+    categories: [a, b],
+  } = await api('bootstrap', { mode: 'blacklist', sync: true });
+  const [remote] = (await api('rules?source=upstream')).rules;
+  const path = 'rulesets/' + a.id + '/rules';
+  const first = (await api(path, { value: 'one.test' })).rule;
+  const second = (await api(path, { value: 'two.test' })).rule;
+  const ids = [first.id, second.id, remote.id, 'missing'];
+  const batch = (action: string, targetCategoryId?: string) => api('rules/batch', { ids, action, targetCategoryId });
+  for (const action of ['disable', 'enable']) {
+    assert.deepEqual(await batch(action), { affected: 2, skipped: 2 });
+    assert.equal((await api('rules?source=manual')).rules[0].enabled, action === 'enable');
+    assert.equal((await api('rules?source=upstream')).rules[0].enabled, true);
+  }
+  for (const bad of [[], Array(201).fill('bad')])
+    assert.equal((await raw('/api/rules/batch', { ids: bad, action: 'delete' })).status, 400);
+  assert.equal((await raw('/api/rules/batch', { ids, action: 'move', targetCategoryId: 'missing' })).status, 404);
+  // Imported libraries can legitimately contain the same manual rule in multiple categories.
+  const backup = await api('backup');
+  backup.categories[1].rules.push({ ...first, id: 'existing', categoryId: b.id });
+  await api('backup', backup, 'PUT');
+  const feed = backup.categories[2].sources[0];
+  await api('rulesets/' + backup.categories[2].id + '/sources/' + feed.id + '/sync', {});
+  ids[2] = (await api('rules?source=upstream')).rules[0].id;
+  assert.deepEqual(await batch('move', b.id), { affected: 1, skipped: 3 });
+  assert.equal((await api('rules?categoryId=' + a.id)).rules[0].id, first.id);
+  assert.equal((await api('rules?categoryId=' + b.id)).rules.length, 2);
+  assert.deepEqual(await batch('delete'), { affected: 2, skipped: 2 });
+  assert.equal((await api('rules?source=manual')).rules[0].id, 'existing');
+  assert.equal((await api('rules?source=upstream')).rules[0].id, ids[2]);
+});
+test('quick-add supports Bearer, names, slugs and IDs, with explicit conflict replacement', async (t) => {
+  const { api, raw, env } = await start(t);
+  const {
+    categories: [direct, proxy],
+  } = await api('bootstrap', { mode: 'whitelist', sync: true });
+  const { apiKey } = await api('api-keys', {});
+  env.BASE_URL = 'https://quick.example/';
+  assert.equal((await api('api-keys')).quickAddUrl, 'https://quick.example/api/quick-add');
+  const send = (body: object, key = apiKey) =>
+    raw('/api/quick-add', body, 'POST', { authorization: 'Bearer ' + key, cookie: '', origin: '' });
+  const input = {
+    target: 'https://WWW.Bilibili.com:443/video/abc?foo=1',
+    category: '个人直连',
+    rootDomain: true,
+    note: '分享',
+  };
+  assert.equal((await send(input, 'invalid')).status, 401);
+  const r = await send(input);
+  assert.equal(r.status, 201);
+  const saved = await r.json();
+  assert.equal(saved.rule.value, 'bilibili.com');
+  assert.equal(saved.rule.note, '分享');
+  assert.equal(saved.category.id, direct.id);
+  assert.equal(saved.message, '已将 bilibili.com 加入「个人直连」');
+  assert.equal((await send({ ...input, category: 'PERSONAL-PROXY' })).status, 409);
+  assert.equal((await send({ ...input, replaceConflicts: true, category: 'PERSONAL-PROXY' })).status, 201);
+  const same = await api('quick-add', { ...input, category: proxy.id, note: '更新', replaceConflicts: true });
+  assert.equal(same.rule.note, '更新');
+  assert.equal((await api('rules?source=manual')).rules.length, 1);
+  assert.equal((await api('rules/test', { target: 'bilibili.com' })).first.categoryName, '个人代理');
+  await api('quick-add', { ...input, target: 'm.example.org', replaceConflicts: true });
+  assert.equal((await api('rules?source=upstream&q=example.org')).rules.length, 1);
+  assert.equal((await api('quick-add', { ...input, target: 'a.store.com.cn/products' })).rule.value, 'store.com.cn');
+  assert.equal((await api('quick-add', { ...input, target: 'WeChat.exe' })).rule.type, 'PROCESS-NAME');
+});

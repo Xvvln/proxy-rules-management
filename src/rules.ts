@@ -1,10 +1,20 @@
 import { z } from 'zod';
-import { api } from './auth.js';
-import { RULE_TYPES, type DomainRule, type RuleConflict, type ImportPreview } from './contract.js';
-import { fail, id, pageRows, type Db, type Query } from './db.js';
-import { category, categoryForm, categoryInsert, identifier, filters, list, ordering, ranked } from './library.js';
+import { admin, api } from './auth.js';
+import { parentDomain, RULE_TYPES, type DomainRule, type RuleConflict, type ImportPreview } from './contract.js';
+import { fail, id, put, pageRows, type Db, type Query } from './db.js';
+import {
+  categories,
+  category,
+  categoryForm,
+  categoryInsert,
+  identifier,
+  filters,
+  list,
+  ordering,
+  ranked,
+} from './library.js';
 import { hostname, matcher, parseList, parseRule, signature, type Entry } from './parse.js';
-import { insertRows } from './sources.js';
+import { insertRows, newSource, sync } from './sources.js';
 const form = z.object({
   type: z.enum(RULE_TYPES).optional(),
   value: z.string(),
@@ -166,4 +176,115 @@ api.delete('/rulesets/:group/rules/:key', async (c) => {
   ]);
   if (!ok) fail('手动规则不存在', 404);
   return c.json({ ok: true });
+});
+
+api.post('/bootstrap', async (c) => {
+  admin(c);
+  const db = c.env.db;
+  if ((await db.all('SELECT 1 FROM categories LIMIT 1')).length) fail('已有分类，无法初始化', 409);
+  const input = z
+    .object({ mode: z.enum(['whitelist', 'blacklist']), sync: z.boolean().optional() })
+    .parse(await c.req.json());
+  const white = input.mode === 'whitelist';
+  const groups = [
+    { name: '个人直连', slug: 'personal-direct' },
+    { name: '个人代理', slug: 'personal-proxy' },
+    white ? { name: '国内直连', slug: 'cn-direct' } : { name: '国外代理', slug: 'global-proxy' },
+  ].map((group) => ({ ...group, id: id() }));
+  const [direct, proxy, remote] = groups;
+  const feeds = (
+    white
+      ? [
+          ['direct', '国内直连域名'],
+          ['private', '局域网与私有地址'],
+        ]
+      : [['proxy', '国外代理域名']]
+  ).map(([file, label]) => ({
+    id: id(),
+    name: label + '（Loyalsoldier）',
+    url: 'https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/' + file + '.txt',
+    syncIntervalMinutes: 1440,
+  }));
+  function config(exit: 'AUTO' | 'PROXY') {
+    return {
+      targets: { [direct.id]: 'DIRECT', [proxy.id]: exit, [remote.id]: white ? 'DIRECT' : exit },
+      fallback: white ? exit : 'DIRECT',
+      directIp: white,
+    };
+  }
+  await db.batch([
+    ...groups.map((g, i) => categoryInsert(categoryForm.parse(g), g.id, (i + 1) * 1024)),
+    ...feeds.map((feed) => newSource(remote.id, feed, feed.id)),
+    put('clashConfig', JSON.stringify({ ...config('AUTO'), interval: 900 })),
+    put('shadowrocketConfig', JSON.stringify(config('PROXY'))),
+  ]);
+  const results = input.sync ? await Promise.allSettled(feeds.map((feed) => sync(c.env, remote.id, feed.id))) : [];
+  const succeeded = results.filter((r) => r.status === 'fulfilled').length;
+  return c.json({ ok: true, categories: groups, sync: { succeeded, failed: results.length - succeeded } }, 201);
+});
+
+api.post('/rules/batch', async (c) => {
+  const { ids, action, targetCategoryId } = z
+    .object({
+      ids: z.array(identifier).min(1).max(200),
+      action: z.enum(['enable', 'disable', 'delete', 'move']),
+      targetCategoryId: identifier.optional(),
+    })
+    .parse(await c.req.json());
+  const db = c.env.db;
+  const filter = ' WHERE sourceId IS NULL AND id IN (SELECT value FROM json_each(?))';
+  const keys = JSON.stringify(ids);
+  let query: Query;
+  if (action === 'move') {
+    if (!targetCategoryId) fail('请选择目标分类');
+    await category(db, targetCategoryId);
+    // A collision with the unique rule index leaves the original row in place.
+    query = [
+      'UPDATE OR IGNORE rules SET categoryId=?' + filter + ' AND categoryId<>?',
+      targetCategoryId,
+      keys,
+      targetCategoryId,
+    ];
+  } else if (action === 'delete') {
+    query = ['DELETE FROM rules' + filter, keys];
+  } else {
+    const enabled = Number(action === 'enable');
+    query = ['UPDATE rules SET enabled=?' + filter + ' AND enabled<>?', enabled, keys, enabled];
+  }
+  const [affected] = await db.batch([query]);
+  return c.json({ affected, skipped: ids.length - affected });
+});
+
+api.post('/quick-add', async (c) => {
+  const input = z
+    .object({
+      target: z.string().trim().min(1).max(8192),
+      category: z.string().trim().min(1),
+      rootDomain: z.boolean().optional(),
+      replaceConflicts: z.boolean().default(false),
+      note: form.shape.note,
+    })
+    .parse(await c.req.json());
+  const db = c.env.db;
+  const groups = await categories(db);
+  const key = input.category;
+  const group =
+    groups.find((g) => g.id === key) ??
+    groups.find((g) => g.slug.toLowerCase() === key.toLowerCase()) ??
+    groups.find((g) => g.name === key) ??
+    fail('找不到分类「' + key + '」', 404);
+  const rule = manual(group.id, { value: hostname(input.target), note: input.note });
+  if (input.rootDomain && (rule.type === 'DOMAIN' || rule.type === 'DOMAIN-SUFFIX'))
+    rule.value = parentDomain(rule.value) || rule.value;
+  const match = ' FROM rules WHERE sourceId IS NULL AND type=? AND value=?';
+  const changes: Query[] = [];
+  if (input.replaceConflicts) changes.push(['DELETE' + match, rule.type, rule.value]);
+  else if ((await db.all('SELECT 1' + match + ' LIMIT 1', rule.type, rule.value)).length)
+    fail('已有相同手动规则，未覆盖', 409);
+  await db.batch([...changes, ...insertRows(group.id, [rule])]);
+  const { id, name, slug } = group;
+  return c.json(
+    { ok: true, rule, category: { id, name, slug }, message: '已将 ' + rule.value + ' 加入「' + name + '」' },
+    201,
+  );
 });

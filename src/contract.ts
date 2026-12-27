@@ -135,3 +135,23 @@ export type ClashSubscription = {
   script: string;
   yaml: string;
 };
+
+export function parentDomain(host: string) {
+  const labels = host.toLowerCase().split('.');
+  if (labels.length < 3 || /^\d+$/.test(labels.at(-1)!)) return '';
+  const suffix = labels.slice(-2).join('.');
+  const compound =
+    /^(?:co|com|org|net|edu|gov|ac|or|ne|go|mil|id|gen|nom)\.[a-z]{2}$/.test(suffix) ||
+    [
+      'github.io',
+      'pages.dev',
+      'workers.dev',
+      'vercel.app',
+      'netlify.app',
+      'appspot.com',
+      'blogspot.com',
+      'cloudfront.net',
+    ].includes(suffix);
+  const size = compound ? 3 : 2;
+  return labels.length > size ? labels.slice(-size).join('.') : '';
+}

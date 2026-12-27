@@ -116,7 +116,11 @@ api.post('/auth/password', async (c) => {
   return c.json({ ok: true });
 });
 api.get('/api-keys', async (c) =>
-  c.json({ keys: await c.env.db.all('SELECT id,note,keyPrefix,createdAt FROM api_keys ORDER BY createdAt DESC') }),
+  c.json({
+    keys: await c.env.db.all('SELECT id,note,keyPrefix,createdAt FROM api_keys ORDER BY createdAt DESC'),
+    quickAddUrl:
+      (c.env.BASE_URL || (await get(c.env.db, 'baseUrl')) || c.env.origin).replace(/\/+$/, '') + '/api/quick-add',
+  }),
 );
 api.get('/api-keys/:key', async (c) => {
   const [key] = await c.env.db.all('SELECT id,note,keyPrefix,createdAt FROM api_keys WHERE id=?', c.req.param('key'));

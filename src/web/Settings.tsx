@@ -4,8 +4,62 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { Download, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { CopyButton, Dialog, ErrorLine, request, useChange, values } from './common.js';
 
+function QuickAccess({ url, close }: { url: string; close: () => void }) {
+  const example = JSON.stringify(
+    {
+      target: 'https://m.bilibili.com',
+      category: '个人直连',
+      rootDomain: true,
+      replaceConflicts: false,
+      note: 'iOS 快捷指令',
+    },
+    null,
+    2,
+  );
+  return (
+    <Dialog title="快捷接入" close={close}>
+      <div className="stack quick-access">
+        <div>
+          <div className="line">
+            <code>POST</code>
+            <div className="right">
+              <CopyButton text={url} label="复制地址" />
+            </div>
+          </div>
+          <code className="quick-url">{url}</code>
+        </div>
+        <div>
+          <div className="line">
+            JSON 示例
+            <div className="right">
+              <CopyButton text={example} label="复制示例" />
+            </div>
+          </div>
+          <pre className="mono">{example}</pre>
+        </div>
+        <ol aria-label="iOS 快捷指令">
+          <li>新建快捷指令，开启「在共享表单中显示」，接收网址。</li>
+          <li>
+            添加「获取 URL 内容」，粘贴上方地址，方法选 <code>POST</code>。
+          </li>
+          <li>
+            在请求头添加 <code>Authorization</code>，值填 <code>Bearer 你的密钥</code>。
+          </li>
+          <li>
+            请求体选 JSON，将 <code>target</code> 设为「快捷指令输入」，<code>category</code> 填已有分类名。读取返回的{' '}
+            <code>message</code> 并显示通知。
+          </li>
+        </ol>
+      </div>
+    </Dialog>
+  );
+}
 function ApiKeys() {
-  const query = useQuery({ queryKey: ['keys'], queryFn: () => request<{ keys: ApiKeySummary[] }>('api-keys') });
+  const [quick, setQuick] = useState(false);
+  const query = useQuery({
+    queryKey: ['keys'],
+    queryFn: () => request<{ keys: ApiKeySummary[]; quickAddUrl: string }>('api-keys'),
+  });
   const [editing, setEditing] = useState<ApiKeySummary | 'new'>();
   const [token, setToken] = useState('');
   const save = useChange<{ apiKey?: string }>((result) => {
@@ -16,8 +70,10 @@ function ApiKeys() {
     <section>
       <div className="line">
         <strong>API Key</strong>
+        <button className="right" disabled={!query.data} onClick={() => setQuick(true)}>
+          快捷接入
+        </button>
         <button
-          className="right"
           onClick={() => {
             save.reset();
             setEditing('new');
@@ -27,6 +83,7 @@ function ApiKeys() {
           生成
         </button>
       </div>
+      {quick && query.data && <QuickAccess url={query.data.quickAddUrl} close={() => setQuick(false)} />}
       {query.data?.keys.map((k) => (
         <div className="line" key={k.id}>
           <code>{k.keyPrefix}</code>

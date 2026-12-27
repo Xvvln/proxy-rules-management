@@ -1,6 +1,7 @@
 import {
   categoryPolicy,
   suggestedSlug,
+  parentDomain,
   RULE_TYPES,
   FRIENDLY_RULE_TYPE,
   type DomainRule,
@@ -25,7 +26,7 @@ import {
   ArrowUpToLine,
 } from 'lucide-react';
 import { Dialog, ErrorLine, request, RequestError, useChange, values } from './common.js';
-import { extract, parentDomain } from './domains.js';
+import { extract } from './domains.js';
 import { RuleTest } from './RuleTest.js';
 import { priorityChanges } from './priority.js';
 
@@ -42,6 +43,7 @@ type Panel =
   | { kind: 'rule'; rule?: DomainRule }
   | { kind: 'import' }
   | { kind: 'priority' }
+  | { kind: 'bootstrap' }
   | { kind: 'test' };
 function useMove(categories: RuleCategory[]) {
   const cache = useQueryClient();
@@ -373,6 +375,129 @@ function Editor({
   );
 }
 
+function BootstrapDialog({ close, finish }: { close: () => void; finish: (message: string) => void }) {
+  const [white, setWhite] = useState(true);
+  const [sync, setSync] = useState(true);
+  const create = useChange<{ sync: { succeeded: number; failed: number } }>(({ sync }) => {
+    finish(sync.failed ? '分类已创建，' + sync.failed + ' 个来源同步失败，可在「来源」重试。' : '');
+  });
+  return (
+    <Dialog title="初始化推荐方案" close={close}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          create.mutate({ path: 'bootstrap', body: { mode: white ? 'whitelist' : 'blacklist', sync } });
+        }}
+      >
+        <div className="presets">
+          <button type="button" aria-pressed={white} disabled={create.isPending} onClick={() => setWhite(true)}>
+            白名单（国内直连）
+          </button>
+          <button type="button" aria-pressed={!white} disabled={create.isPending} onClick={() => setWhite(false)}>
+            黑名单（国外代理）
+          </button>
+        </div>
+        <div className="line">
+          创建后立即同步远程源
+          <button
+            type="button"
+            className="right"
+            role="switch"
+            aria-label="创建后立即同步远程源"
+            aria-checked={sync}
+            disabled={create.isPending}
+            onClick={() => setSync(!sync)}
+          />
+        </div>
+        <ErrorLine error={create.error} />
+        <div className="actions">
+          <button className="primary" disabled={create.isPending}>
+            {create.isPending ? (sync ? '创建并同步中…' : '创建中…') : '确认创建'}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+type BatchAction = 'move' | 'enable' | 'disable' | 'delete';
+function BatchBar({
+  categories,
+  ids,
+  clear,
+}: {
+  categories: RuleCategory[];
+  ids: string[];
+  clear: (message?: string) => void;
+}) {
+  const cache = useQueryClient();
+  const batch = useMutation({
+    mutationFn: async ({ action, targetCategoryId }: { action: BatchAction; targetCategoryId?: string }) => {
+      let skipped = 0;
+      for (let i = 0; i < ids.length; i += 200) {
+        const result = await request<{ skipped: number }>('rules/batch', 'POST', {
+          ids: ids.slice(i, i + 200),
+          action,
+          targetCategoryId,
+        });
+        skipped += result.skipped;
+      }
+      return skipped;
+    },
+    onSuccess(skipped, { action }) {
+      clear(
+        action === 'move' && skipped
+          ? '已移动 ' + (ids.length - skipped) + ' 条，跳过 ' + skipped + ' 条已在目标分类中存在的规则。'
+          : '',
+      );
+    },
+    onSettled: () =>
+      cache.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'rules' || q.queryKey[0] === 'library' }),
+  });
+  return (
+    <>
+      <div className="line batch-bar">
+        <span>已选 {ids.length} 条</span>
+        <select
+          aria-label="移动到分类"
+          value=""
+          disabled={batch.isPending}
+          onChange={(e) => batch.mutate({ action: 'move', targetCategoryId: e.target.value })}
+        >
+          <option value="" disabled>
+            移动到…
+          </option>
+          {categories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <div className="tools">
+          <button disabled={batch.isPending} onClick={() => batch.mutate({ action: 'enable' })}>
+            启用
+          </button>
+          <button disabled={batch.isPending} onClick={() => batch.mutate({ action: 'disable' })}>
+            停用
+          </button>
+          <button
+            disabled={batch.isPending}
+            onClick={() => {
+              if (confirm('删除选中的 ' + ids.length + ' 条手动规则？')) batch.mutate({ action: 'delete' });
+            }}
+          >
+            删除
+          </button>
+          <button disabled={batch.isPending} onClick={() => clear()}>
+            取消
+          </button>
+        </div>
+      </div>
+      <ErrorLine error={batch.error} />
+    </>
+  );
+}
+
 export function Rules({ categories }: Categories) {
   const [filter, setFilter] = useState('');
   const selected = categories.find((c) => c.id === filter);
@@ -407,7 +532,21 @@ export function Rules({ categories }: Categories) {
     getNextPageParam: (last) => last.nextCursor,
   });
   const rows = data?.pages.flatMap((p) => p.rules);
-  const hasActions = rows?.some((rule) => !rule.sourceId);
+  const manualIds = (rows ?? []).filter((r) => !r.sourceId).map((r) => r.id);
+  const hasActions = manualIds.length > 0;
+  const [checked, setChecked] = useState(new Set<string>());
+  const ids = manualIds.filter((id) => checked.has(id));
+  const [notice, setNotice] = useState('');
+  function clear(message = '') {
+    setChecked(new Set());
+    setNotice(message);
+  }
+  useEffect(() => clear(), [selected?.id, active, search, query]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 6000);
+    return () => clearTimeout(timer);
+  }, [notice]);
   function close() {
     show(undefined);
   }
@@ -483,9 +622,29 @@ export function Rules({ categories }: Categories) {
           ))}
         </select>
       </div>
+      {ids.length > 0 && <BatchBar categories={categories} ids={ids} clear={clear} />}
+      {notice && (
+        <div role="status" className="rule-notice">
+          {notice}
+        </div>
+      )}
       <ErrorLine error={change.error || error} />
       <div className={hasActions ? 'table' : 'table remote-only'}>
         <div className="rule headings">
+          {hasActions && (
+            <label className="check-all">
+              <input
+                type="checkbox"
+                aria-label="全选已加载的手动规则"
+                checked={ids.length === manualIds.length}
+                ref={(input) => {
+                  if (input) input.indeterminate = ids.length > 0 && ids.length < manualIds.length;
+                }}
+                onChange={(e) => setChecked(new Set(e.target.checked ? manualIds : []))}
+              />
+              <span>全选手动规则</span>
+            </label>
+          )}
           <span>规则值</span>
           <span>匹配类型</span>
           <span>分类</span>
@@ -498,6 +657,23 @@ export function Rules({ categories }: Categories) {
           const update = (body: object) => change.mutate({ path, method: 'PATCH', body });
           return (
             <div className="rule" key={r.id}>
+              {hasActions && (
+                <span className="rule-check">
+                  {!r.sourceId && (
+                    <input
+                      type="checkbox"
+                      aria-label={'选择 ' + r.value}
+                      checked={checked.has(r.id)}
+                      onChange={(e) => {
+                        const next = new Set(checked);
+                        if (e.target.checked) next.add(r.id);
+                        else next.delete(r.id);
+                        setChecked(next);
+                      }}
+                    />
+                  )}
+                </span>
+              )}
               <div className="value">
                 <code>{r.value}</code>
                 {(r.note || r.sourceId) && <small>{r.sourceName || r.note}</small>}
@@ -552,15 +728,20 @@ export function Rules({ categories }: Categories) {
           <div className="empty">
             {isPending ? (
               '加载中…'
+            ) : !categories.length ? (
+              <div className="line first-actions">
+                <button className="primary" onClick={() => show({ kind: 'bootstrap' })}>
+                  一键初始化推荐方案
+                </button>
+                <button onClick={() => show({ kind: 'category' })}>
+                  <Plus />
+                  新建第一个分类
+                </button>
+              </div>
             ) : search ? (
               '没有匹配的规则'
-            ) : categories.length ? (
-              '暂无规则'
             ) : (
-              <button onClick={() => show({ kind: 'category' })}>
-                <Plus />
-                新建第一个分类
-              </button>
+              '暂无规则'
             )}
           </div>
         )}
@@ -570,7 +751,15 @@ export function Rules({ categories }: Categories) {
           加载更多
         </button>
       )}
-      {panel?.kind === 'priority' ? (
+      {panel?.kind === 'bootstrap' ? (
+        <BootstrapDialog
+          close={close}
+          finish={(message) => {
+            close();
+            clear(message);
+          }}
+        />
+      ) : panel?.kind === 'priority' ? (
         <PriorityDialog categories={categories} close={close} />
       ) : panel?.kind === 'test' ? (
         <RuleTest close={close} />
