@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { api, digest, same } from './auth.js';
 import { categories, library, ordering, ranked } from './library.js';
-import { get, pageRows, put, type Ctx, type App, type Env } from './db.js';
+import { get, id, pageRows, put, type Ctx, type App, type Env } from './db.js';
 import { clash, shadow, defaultTarget, type RuleCategory, type ShadowrocketConfig } from './contract.js';
 import { type Entry } from './parse.js';
 
@@ -91,12 +91,28 @@ function override(config: ShadowrocketConfig & { interval: number }, routes: Rou
   ].join('\n');
   const providersJson = JSON.stringify(providers);
   const script = `function main(config) {
-  const valid = n => typeof n === "string" && n.trim() && !["DIRECT","REJECT","REJECT-DROP","PASS","COMPATIBLE"].includes(n) && !n.includes(",");
+  const builtins = ["DIRECT","REJECT","REJECT-DROP","PASS","COMPATIBLE"];
+  const valid = n => typeof n === "string" && n.trim() && !builtins.includes(n) && !n.includes(",");
   const nodes = (config.proxies || []).map(n => n.name).filter(valid);
   const groups = (config["proxy-groups"] || []).filter(g => valid(g.name) && (
-    (g.proxies || []).some(valid) || g.use?.length || g["include-all"] || g["include-all-proxies"] || g["include-all-providers"]
+    (g.proxies || []).some(valid) || (g.use || []).length || g["include-all"] || g["include-all-proxies"] || g["include-all-providers"]
   ));
-  const active = groups.find(g => g.type === "select") || groups[0];
+  const selectable = groups.filter(g => g.type === "select" && g.name !== "GLOBAL");
+  const primary = selectable.filter(g => !builtins.includes((g.proxies || [])[0]));
+  const original = config.rules || [];
+  let active;
+  for (let i = original.length - 1; i >= 0; i--) {
+    const parts = original[i].split(",");
+    if (parts.length < 2 || !/^(MATCH|FINAL)$/i.test(parts[0].trim())) continue;
+    const target = parts[1].trim();
+    active = primary.find(g => g.name === target);
+    if (active && active.proxies && active.proxies.includes("DIRECT")) {
+      active = primary.find(g => g.name === active.proxies[0]) || active;
+    }
+    break;
+  }
+  active = active || primary.find(g => /节点选择|手动选择|手动切换|代理选择|全球加速|^proxy$/i.test(g.name))
+    || primary[0] || selectable[0] || groups.find(g => g.name !== "GLOBAL") || groups[0];
   const auto = active ? active.name : nodes[0];
   if (!auto) return config;
   const providers = ${providersJson};
@@ -110,7 +126,7 @@ function override(config: ShadowrocketConfig & { interval: number }, routes: Rou
   config.rules = ${
     config.fallback
       ? 'managed'
-      : 'managed.concat((config.rules || []).filter(r => !r.startsWith("RULE-SET,") || !Object.hasOwn(providers, r.split(",")[1])))'
+      : 'managed.concat(original.filter(r => !r.startsWith("RULE-SET,") || !Object.prototype.hasOwnProperty.call(providers, r.split(",")[1])))'
   };
   return config;
 }
@@ -168,21 +184,15 @@ subscriptions.use('/sub/:token/*', async (c, next) => {
   if (!c.env.RULE_TOKEN || !same(c.req.param('token'), c.env.RULE_TOKEN)) return c.notFound();
   await next();
 });
-async function file(c: Ctx, name: string, text: string) {
-  const tag = '"' + (await digest(text)) + '"';
+function notModified(c: Ctx, name: string, tag: string) {
   c.header('ETag', tag);
   c.header('X-Robots-Tag', 'noindex, nofollow');
   c.header('Cache-Control', 'no-cache');
   c.header('Content-Disposition', 'inline; filename="' + name + '"');
-  if (
-    c.req
-      .header('If-None-Match')
-      ?.split(/\s*,\s*/)
-      .includes(tag)
-  )
-    return c.body(null, 304);
-  c.header('Content-Type', 'text/plain; charset=utf-8');
-  return c.body(text);
+  return c.req
+    .header('If-None-Match')
+    ?.split(/\s*,\s*/)
+    .includes(tag);
 }
 subscriptions.get('/sub/:token/client/:name', async (c) => {
   const name = c.req.param('name');
@@ -194,7 +204,8 @@ subscriptions.get('/sub/:token/client/:name', async (c) => {
       : name === 'mihomo-rules.yaml'
         ? result.yaml
         : undefined;
-  return text === undefined ? c.notFound() : file(c, name, text);
+  if (text === undefined) return c.notFound();
+  return notModified(c, name, '"' + (await digest(text)) + '"') ? c.body(null, 304) : c.text(text);
 });
 subscriptions.get('/rules/:name', (c) => single(c, false));
 subscriptions.get('/sub/:token/:name', (c) => single(c, true));
@@ -202,14 +213,25 @@ async function single(c: Ctx, privateLink: boolean) {
   const name = c.req.param('name')!;
   const suffix = Object.values(formats).find((ext) => name.endsWith(ext));
   if (!suffix) return c.notFound();
-  const group = (await categories(c.env.db)).find((g) => g.slug === name.slice(0, -suffix.length));
-  if (
-    !group?.enabled ||
-    (privateLink ? !group.tokenLinksEnabled : group.tokenLinksEnabled || !group.publicLinksEnabled)
-  )
-    return c.notFound();
+  const db = c.env.db;
+  const access = privateLink ? 'c.tokenLinksEnabled' : 'c.publicLinksEnabled AND NOT c.tokenLinksEnabled';
+  const [group] = await db.all<{ id: string; rev: string | null }>(
+    `SELECT c.id, s.value AS rev FROM categories c
+     LEFT JOIN settings s ON s.key = 'rev:' || c.id
+     WHERE c.slug=? AND c.enabled AND ${access}`,
+    name.slice(0, -suffix.length),
+  );
+  if (!group) return c.notFound();
+  let rev = group.rev;
+  if (!rev) {
+    const key = 'rev:' + group.id;
+    await db.batch([['INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)', key, id()]]);
+    rev = await get(db, key);
+  }
+  const tag = '"' + rev + '-' + suffix + '"';
+  if (notModified(c, name, tag)) return c.body(null, 304);
   const rows = await pageRows<Entry>(
-    c.env.db,
+    db,
     'SELECT type,value FROM (' + ranked('c.id=?') + ' AND enabled' + ordering + ')',
     group.id,
   );
@@ -222,5 +244,5 @@ async function single(c: Ctx, privateLink: boolean) {
       ? 'payload:\n' + values.map((x) => '  - ' + JSON.stringify(x)).join('\n')
       : 'payload: []'
     : values.join('\n');
-  return file(c, name, text + '\n');
+  return c.text(text + '\n');
 }

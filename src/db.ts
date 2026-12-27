@@ -31,6 +31,9 @@ export async function get(db: Db, key: string) {
 export function put(key: string, value: string): Query {
   return ['INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)', key, value];
 }
+export function touch(...categoryIds: string[]): Query[] {
+  return [...new Set(categoryIds.filter(Boolean))].map((cid) => put('rev:' + cid, id()));
+}
 export async function init(db: Db) {
   const schema = `
  CREATE TABLE IF NOT EXISTS categories(

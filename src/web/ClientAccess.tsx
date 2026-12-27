@@ -38,7 +38,7 @@ function PolicyInput({
   const [typing, setTyping] = useState(false);
   const custom =
     typing || !(value === proxy || value === 'DIRECT' || value === 'REJECT' || (allowKeep && value === ''));
-  const short = !custom && (value === 'AUTO' ? 'AUTO·主策略组' : value === '' ? '保留原规则' : '');
+  const short = !custom && (value === 'AUTO' ? '跟随主策略组' : value === '' ? '保留原规则' : '');
   return (
     <div className="policy-input">
       <div className={short ? 'short-policy' : undefined}>
@@ -52,11 +52,11 @@ function PolicyInput({
             onChange(next === 'custom' ? '' : next);
           }}
         >
-          <option value={proxy}>{proxy === 'AUTO' ? 'AUTO（自动识别主节点组）' : 'PROXY'}</option>
-          <option>DIRECT</option>
-          <option>REJECT</option>
+          <option value={proxy}>{proxy === 'AUTO' ? '跟随主策略组（推荐）' : '走代理（PROXY）'}</option>
+          <option value="DIRECT">本地直连</option>
+          <option value="REJECT">拦截请求</option>
           {allowKeep && <option value="">留空（保留原订阅规则）</option>}
-          <option value="custom">自定义策略组</option>
+          <option value="custom">指定策略组</option>
         </select>
         {short && (
           <span className="mono" aria-hidden="true">
@@ -108,28 +108,19 @@ function Output({
   const url = sr ? data.url : yaml ? data.yamlUrl : data.scriptUrl;
   const text = sr ? data.preview : yaml ? data.yaml : data.script;
   const label = sr ? '完整配置订阅链接' : fl ? (yaml ? '远程规则片段链接' : '远程覆写脚本链接') : '远程扩展脚本链接';
+  const verify = '访问代理网站，在「连接」中确认命中 prm- 开头的规则，出口为你选中的节点。';
   const guide = sr
     ? [
-        '点击一键导入，或将链接粘贴到「配置 → ＋」。',
-        '选择下载的文件，点击「使用配置」。',
-        '回到首页，将「全局路由」切为「配置」。',
+        '点击「一键导入」，或将链接粘贴到「配置 → ＋」。',
+        '选择「使用配置」，将首页「全局路由」切到「配置」。',
+        '访问目标网站，在「数据 → 代理日志」中查找域名，确认命中规则且出口符合预期。',
       ]
-    : fl
-      ? yaml
-        ? [
-            '复制规则片段，将 PROXY 换为已有策略组名。',
-            '将规则提供者和规则合并到现有配置。',
-            '切到「规则」模式，规则集按间隔刷新。',
-          ]
-        : [
-            '在「覆写」中新建脚本，粘贴代码并保存。',
-            '将覆写脚本绑定到现有节点配置。',
-            '切到「规则」模式，规则集按间隔刷新。',
-          ]
+    : fl && yaml
+      ? ['复制规则片段，将 PROXY 换为已有策略组名。', '合并规则提供者和规则，切到「规则」模式。', verify]
       : [
-          '复制远程脚本链接或脚本代码。',
-          '新建远程 Script 并绑定订阅，或将代码粘贴到订阅扩展脚本。',
-          '保存并将代理模式切为「规则」。',
+          fl ? '在「覆写」中新建脚本，粘贴代码并保存。' : '用链接新建远程 Script，或粘贴代码到订阅扩展脚本。',
+          '绑定到当前订阅，切到「规则」模式。更新订阅后，已绑定的脚本继续生效。',
+          verify,
         ];
   return (
     <div className="client-output">
@@ -260,10 +251,10 @@ function Editor({ client, categories, busy }: { client: Client; categories: Rule
           </div>
           {!sr && (config.fallback === 'AUTO' || Object.values(targets).includes('AUTO')) && (
             <small className="auto-hint">
-              <code>AUTO</code> 优先使用主策略组，无可用组时使用首个节点。
+              「跟随主策略组」会自动匹配客户端的主选择组（如「节点选择」），实际走你在该组里选中的节点。
               {client === 'FlClash' && (
                 <>
-                  静态 YAML 中会写成 <code>PROXY</code>。
+                  静态 YAML 中写为 <code>PROXY</code>。
                 </>
               )}
             </small>

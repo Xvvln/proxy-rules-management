@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { HTTPException } from 'hono/http-exception';
 import { api } from './auth.js';
 import { category, sourceRows } from './library.js';
-import { fail, get, id, type Db, type Env, type Query } from './db.js';
+import { fail, get, id, touch, type Db, type Env, type Query } from './db.js';
 import { syncIntervalSchema, rewriteGithubUrl, type RuleSource, type DomainRule } from './contract.js';
 import { download, webURL } from './network.js';
 import { parseList, parseRule, signature, type Entry } from './parse.js';
@@ -129,6 +129,7 @@ export async function sync(env: Env, group: string, key: string) {
     const results = await db.batch([
       ['DELETE FROM rules WHERE sourceId=? AND EXISTS(SELECT 1 FROM sources WHERE id=? AND lease=?)', key, key, lease],
       ...insertRows(group, rows, { id: key, lease }),
+      ...touch(group),
       [
         "UPDATE sources SET lease=0,lastStatus='success',lastCount=?,lastSyncedAt=?,lastError='' WHERE id=? AND lease=?",
         rows.length,
@@ -198,6 +199,7 @@ async function edit(db: Db, group: string, key: string, input: Record<string, un
     ...(target === group
       ? []
       : [['UPDATE rules SET categoryId=? WHERE sourceId=? AND changes()=1', target, key] as Query]),
+    ...touch(group, target),
   ]);
   if (!ok) fail('来源正在同步或已移动', 409);
   return { ok: true };
@@ -226,6 +228,7 @@ api.delete(`${path}/:key`, async (c) => {
       c.req.param('key'),
       Date.now(),
     ],
+    ...touch(c.req.param('group')),
   ]);
   if (!ok) fail('来源不存在或正在同步', 409);
   return c.json({ ok: true });

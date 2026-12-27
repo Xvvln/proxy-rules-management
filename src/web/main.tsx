@@ -23,9 +23,12 @@ function currentTab() {
 function App() {
   const [tab, select] = useState(currentTab);
   useEffect(() => {
+    if (new URLSearchParams(location.search).has('quickAdd')) {
+      history.replaceState(null, '', location.pathname + location.search + '#rules');
+    }
     function sync() {
       const hash = currentTab();
-      if (location.hash !== hash) history.replaceState(null, '', hash);
+      if (location.hash !== hash) history.replaceState(null, '', location.pathname + location.search + hash);
       select(hash);
     }
     sync();
@@ -44,7 +47,7 @@ function App() {
     mutationFn: (password?: string) =>
       request(password === undefined ? 'auth/logout' : 'auth/login', 'POST', { password }),
     onSuccess: () => {
-      history.replaceState(null, '', (logged ? '/admin/login' : '/admin') + location.hash);
+      history.replaceState(null, '', (logged ? '/admin/login' : '/admin') + location.search + location.hash);
       location.reload();
     },
   });

@@ -118,7 +118,7 @@
 }
 .route-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 46%);
+  grid-template-columns: minmax(0, 1fr) minmax(150px, 46%);
   align-items: center;
   gap: 10px;
   font-weight: 400;

@@ -40,7 +40,7 @@ const typeLabels = {
 type Categories = { categories: RuleCategory[] };
 type Panel =
   | { kind: 'category'; category?: RuleCategory }
-  | { kind: 'rule'; rule?: DomainRule }
+  | { kind: 'rule'; rule?: DomainRule; initialValue?: string }
   | { kind: 'import' }
   | { kind: 'priority' }
   | { kind: 'bootstrap' }
@@ -219,11 +219,12 @@ function Editor({
   categories,
   selected,
   rule,
+  initialValue = '',
   bulk,
   close,
-}: Categories & { selected: string; rule?: DomainRule; bulk: boolean; close: () => void }) {
+}: Categories & { selected: string; rule?: DomainRule; initialValue?: string; bulk: boolean; close: () => void }) {
   const [category, setCategory] = useState(rule?.categoryId || selected || categories[0].id);
-  const [value, setValue] = useState(rule?.value ?? '');
+  const [value, setValue] = useState(rule?.value ?? initialValue);
   const [type, setType] = useState<string>(rule?.type ?? '');
   const domainInput = ['', 'DOMAIN', 'DOMAIN-SUFFIX'].includes(type);
   const parent = !rule && domainInput && /^[\p{L}\p{N}.-]+$/u.test(value) ? parentDomain(value) : '';
@@ -517,6 +518,16 @@ export function Rules({ categories }: Categories) {
   const [query, setQuery] = useState('');
   const [panel, show] = useState<Panel>();
   useEffect(() => {
+    if (!categories.length || panel) return;
+    const url = new URL(location.href);
+    const target = url.searchParams.get('quickAdd');
+    if (target === null) return;
+    url.searchParams.delete('quickAdd');
+    history.replaceState(null, '', url);
+    const initialValue = extract(target);
+    if (initialValue) show({ kind: 'rule', initialValue });
+  }, [categories.length, panel]);
+  useEffect(() => {
     const timer = setTimeout(() => setQuery(search.trim()), 260);
     return () => clearTimeout(timer);
   }, [search]);
@@ -768,12 +779,17 @@ export function Rules({ categories }: Categories) {
       ) : (
         panel &&
         (!categories.length ? (
-          <CategoryForm categories={categories} close={close} first />
+          <CategoryForm
+            categories={categories}
+            close={close}
+            first={!new URLSearchParams(location.search).has('quickAdd')}
+          />
         ) : (
           <Editor
             categories={categories}
             selected={selected?.id ?? ''}
             rule={panel.kind === 'rule' ? panel.rule : undefined}
+            initialValue={panel.kind === 'rule' ? panel.initialValue : undefined}
             bulk={panel.kind === 'import'}
             close={close}
           />

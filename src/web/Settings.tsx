@@ -5,6 +5,9 @@ import { Download, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { CopyButton, Dialog, ErrorLine, request, useChange, values } from './common.js';
 
 function QuickAccess({ url, close }: { url: string; close: () => void }) {
+  const [ios, setIos] = useState(false);
+  const destination = url.replace(/\/api\/quick-add$/, '') + '/admin?quickAdd=';
+  const bookmark = `javascript:(()=>{if(/^https?:/.test(location.protocol)&&location.hostname)window.open(${JSON.stringify(destination)}+encodeURIComponent(location.hostname)+'#rules','_blank','noreferrer')})()`;
   const example = JSON.stringify(
     {
       target: 'https://m.bilibili.com',
@@ -19,37 +22,65 @@ function QuickAccess({ url, close }: { url: string; close: () => void }) {
   return (
     <Dialog title="快捷接入" close={close}>
       <div className="stack quick-access">
-        <div>
-          <div className="line">
-            <code>POST</code>
-            <div className="right">
-              <CopyButton text={url} label="复制地址" />
-            </div>
-          </div>
-          <code className="quick-url">{url}</code>
+        <div className="format-tabs">
+          <button aria-pressed={!ios} onClick={() => setIos(false)}>
+            浏览器书签
+          </button>
+          <button aria-pressed={ios} onClick={() => setIos(true)}>
+            iOS 快捷指令
+          </button>
         </div>
-        <div>
-          <div className="line">
-            JSON 示例
-            <div className="right">
-              <CopyButton text={example} label="复制示例" />
+        {!ios ? (
+          <>
+            <div>
+              <div className="line">
+                书签代码
+                <div className="right">
+                  <CopyButton text={bookmark} label="复制代码" />
+                </div>
+              </div>
+              <code className="quick-url">{bookmark}</code>
             </div>
-          </div>
-          <pre className="mono">{example}</pre>
-        </div>
-        <ol aria-label="iOS 快捷指令">
-          <li>新建快捷指令，开启「在共享表单中显示」，接收网址。</li>
-          <li>
-            添加「获取 URL 内容」，粘贴上方地址，方法选 <code>POST</code>。
-          </li>
-          <li>
-            在请求头添加 <code>Authorization</code>，值填 <code>Bearer 你的密钥</code>。
-          </li>
-          <li>
-            请求体选 JSON，将 <code>target</code> 设为「快捷指令输入」，<code>category</code> 填已有分类名。读取返回的{' '}
-            <code>message</code> 并显示通知。
-          </li>
-        </ol>
+            <ol aria-label="浏览器书签">
+              <li>新建浏览器书签，把代码粘贴到书签的「网址」栏并保存。</li>
+              <li>浏览网站时点击书签，确认域名和分类后保存。沿用面板登录状态，无需 API Key。</li>
+            </ol>
+          </>
+        ) : (
+          <>
+            <div>
+              <div className="line">
+                <code>POST</code>
+                <div className="right">
+                  <CopyButton text={url} label="复制地址" />
+                </div>
+              </div>
+              <code className="quick-url">{url}</code>
+            </div>
+            <div>
+              <div className="line">
+                JSON 示例
+                <div className="right">
+                  <CopyButton text={example} label="复制示例" />
+                </div>
+              </div>
+              <pre className="mono">{example}</pre>
+            </div>
+            <ol aria-label="iOS 快捷指令">
+              <li>新建快捷指令，开启「在共享表单中显示」，接收网址。</li>
+              <li>
+                添加「获取 URL 内容」，粘贴上方地址，方法选 <code>POST</code>。
+              </li>
+              <li>
+                在请求头添加 <code>Authorization</code>，值填 <code>Bearer 你的密钥</code>。
+              </li>
+              <li>
+                请求体选 JSON，将 <code>target</code> 设为「快捷指令输入」，<code>category</code>{' '}
+                填已有分类名。读取返回的 <code>message</code> 并显示通知。
+              </li>
+            </ol>
+          </>
+        )}
       </div>
     </Dialog>
   );

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { admin, api } from './auth.js';
 import { parentDomain, RULE_TYPES, type DomainRule, type RuleConflict, type ImportPreview } from './contract.js';
-import { fail, id, put, pageRows, type Db, type Query } from './db.js';
+import { fail, id, put, pageRows, touch, type Db, type Query, type Value } from './db.js';
 import {
   categories,
   category,
@@ -53,18 +53,26 @@ async function plan(db: Db, group: string, items: DomainRule[], edit?: string) {
   }
   return preview;
 }
+// Resolve ownership inside the same transaction, before moving or deleting rows.
+function touchMatching(where: string, ...params: Value[]): Query {
+  return [
+    `INSERT OR REPLACE INTO settings(key,value)
+    SELECT 'rev:' || categoryId, lower(hex(randomblob(16))) FROM rules ${where} GROUP BY categoryId`,
+    ...params,
+  ];
+}
 function write(group: string, preview: ImportPreview, replace: boolean, edit?: string) {
   const conflicts = preview.conflicts.flatMap((row) => row.matches);
   if (conflicts.length && !replace) return null;
   const queries: Query[] = [];
   const remove = conflicts.map((m) => m.id);
   if (edit) remove.push(edit);
-  if (remove.length)
-    queries.push([
-      'DELETE FROM rules WHERE sourceId IS NULL AND id IN (SELECT value FROM json_each(?))',
-      JSON.stringify(remove),
-    ]);
-  queries.push(...insertRows(group, preview.rules));
+  if (remove.length) {
+    const filter = 'WHERE sourceId IS NULL AND id IN (SELECT value FROM json_each(?))';
+    const keys = JSON.stringify(remove);
+    queries.push(touchMatching(filter, keys), ['DELETE FROM rules ' + filter, keys]);
+  }
+  if (preview.rules.length) queries.push(...insertRows(group, preview.rules), ...touch(group));
   return queries;
 }
 api.get('/rules', async (c) => c.json(await list(c.env.db, filters.parse(c.req.query()))));
@@ -108,7 +116,11 @@ api.patch('/rulesets/:group', async (c) => {
   return c.json({ category: await category(c.env.db, before.id) });
 });
 api.delete('/rulesets/:group', async (c) => {
-  const [ok] = await c.env.db.batch([['DELETE FROM categories WHERE id=?', c.req.param('group')]]);
+  const group = c.req.param('group');
+  const [ok] = await c.env.db.batch([
+    ['DELETE FROM categories WHERE id=?', group],
+    ['DELETE FROM settings WHERE key=?', 'rev:' + group],
+  ]);
   if (!ok) fail('分类不存在', 404);
   return c.json({ ok: true });
 });
@@ -160,6 +172,7 @@ api.on(['POST', 'PATCH'], [path, path + '/:key'], async (c) => {
         key!,
         origin,
       ],
+      ...touch(origin),
     ]);
   } else {
     const preview = await plan(db, target, [rule], key);
@@ -173,6 +186,7 @@ api.on(['POST', 'PATCH'], [path, path + '/:key'], async (c) => {
 api.delete('/rulesets/:group/rules/:key', async (c) => {
   const [ok] = await c.env.db.batch([
     ['DELETE FROM rules WHERE categoryId=? AND id=? AND sourceId IS NULL', c.req.param('group'), c.req.param('key')],
+    ...touch(c.req.param('group')),
   ]);
   if (!ok) fail('手动规则不存在', 404);
   return c.json({ ok: true });
@@ -217,6 +231,7 @@ api.post('/bootstrap', async (c) => {
     ...feeds.map((feed) => newSource(remote.id, feed, feed.id)),
     put('clashConfig', JSON.stringify({ ...config('AUTO'), interval: 900 })),
     put('shadowrocketConfig', JSON.stringify(config('PROXY'))),
+    ...touch(...groups.map((g) => g.id)),
   ]);
   const results = input.sync ? await Promise.allSettled(feeds.map((feed) => sync(c.env, remote.id, feed.id))) : [];
   const succeeded = results.filter((r) => r.status === 'fulfilled').length;
@@ -251,7 +266,11 @@ api.post('/rules/batch', async (c) => {
     const enabled = Number(action === 'enable');
     query = ['UPDATE rules SET enabled=?' + filter + ' AND enabled<>?', enabled, keys, enabled];
   }
-  const [affected] = await db.batch([query]);
+  const [, affected] = await db.batch([
+    touchMatching(filter, keys),
+    query,
+    ...(action === 'move' ? touch(targetCategoryId!) : []),
+  ]);
   return c.json({ affected, skipped: ids.length - affected });
 });
 
@@ -276,12 +295,13 @@ api.post('/quick-add', async (c) => {
   const rule = manual(group.id, { value: hostname(input.target), note: input.note });
   if (input.rootDomain && (rule.type === 'DOMAIN' || rule.type === 'DOMAIN-SUFFIX'))
     rule.value = parentDomain(rule.value) || rule.value;
-  const match = ' FROM rules WHERE sourceId IS NULL AND type=? AND value=?';
+  const match = ' WHERE sourceId IS NULL AND type=? AND value=?';
   const changes: Query[] = [];
-  if (input.replaceConflicts) changes.push(['DELETE' + match, rule.type, rule.value]);
-  else if ((await db.all('SELECT 1' + match + ' LIMIT 1', rule.type, rule.value)).length)
+  if (input.replaceConflicts)
+    changes.push(touchMatching(match, rule.type, rule.value), ['DELETE FROM rules' + match, rule.type, rule.value]);
+  else if ((await db.all('SELECT 1 FROM rules' + match + ' LIMIT 1', rule.type, rule.value)).length)
     fail('已有相同手动规则，未覆盖', 409);
-  await db.batch([...changes, ...insertRows(group.id, [rule])]);
+  await db.batch([...changes, ...insertRows(group.id, [rule]), ...touch(group.id)]);
   const { id, name, slug } = group;
   return c.json(
     { ok: true, rule, category: { id, name, slug }, message: '已将 ' + rule.value + ' 加入「' + name + '」' },

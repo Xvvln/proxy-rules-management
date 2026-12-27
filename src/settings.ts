@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { admin, api } from './auth.js';
 import { clash, shadow, type DomainRule } from './contract.js';
-import { fail, get, pageRows, put, type Db, type Query } from './db.js';
+import { fail, get, pageRows, put, touch, type Db, type Query } from './db.js';
 import { categoryForm, categoryInsert, categories, identifier, publicSettings, sourceRows } from './library.js';
 import { manual } from './rules.js';
 import { insertRows, newSource } from './sources.js';
@@ -99,7 +99,11 @@ async function backup(db: Db) {
 }
 function restore(payload: unknown) {
   const data = saved.parse(payload);
-  const queries: Query[] = [['DELETE FROM categories'], ...settingsQueries(data.settings)];
+  const queries: Query[] = [
+    ['DELETE FROM categories'],
+    ["DELETE FROM settings WHERE key LIKE 'rev:%'"],
+    ...settingsQueries(data.settings),
+  ];
   for (const key of ['clashConfig', 'shadowrocketConfig'] as const)
     if (data[key]) queries.push(put(key, JSON.stringify(data[key])));
   const summary = { categories: data.categories.length, rules: 0, sources: 0 };
@@ -112,7 +116,7 @@ function restore(payload: unknown) {
     const category = categoryInsert(group, group.id, index * 1024);
     distinct('category:' + group.id);
     distinct('slug:' + String(category[3]).toLowerCase());
-    queries.push(category);
+    queries.push(category, ...touch(group.id));
     const rules = group.rules.filter((r) => !r.sourceId).map((row) => manual(group.id, row, row.id));
     for (const r of rules) {
       distinct('rule:' + r.id);

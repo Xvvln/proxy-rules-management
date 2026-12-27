@@ -469,3 +469,119 @@ test('quick-add supports Bearer, names, slugs and IDs, with explicit conflict re
   assert.equal((await api('quick-add', { ...input, target: 'a.store.com.cn/products' })).rule.value, 'store.com.cn');
   assert.equal((await api('quick-add', { ...input, target: 'WeChat.exe' })).rule.type, 'PROCESS-NAME');
 });
+
+test('AUTO unwraps the final fallback group once, ahead of service and direct selectors', async (t) => {
+  const { api } = await start(t);
+  const { script } = await api('client-config/clash');
+  const main = runInNewContext(script + ';main');
+  const config = {
+    proxies: [{ name: '东京' }],
+    'proxy-groups': [
+      { type: 'select', name: 'GLOBAL', proxies: ['东京', 'DIRECT'] },
+      { type: 'select', name: '🎯 全球直连', proxies: ['DIRECT', '🚀 节点选择'] },
+      { type: 'select', name: '🛑 广告拦截', proxies: ['REJECT', 'DIRECT', '🚀 节点选择'] },
+      { type: 'select', name: '🍎 苹果服务', proxies: ['东京', 'DIRECT'] },
+      { type: 'select', name: '手动切换', proxies: ['东京'] },
+      { type: 'select', name: '🚀 节点选择', proxies: ['手动切换', 'DIRECT'] },
+      { type: 'select', name: '🐟 漏网之鱼', proxies: ['🚀 节点选择', 'DIRECT'] },
+    ],
+    rules: ['FINAL,🍎 苹果服务', 'MATCH,🐟 漏网之鱼'],
+  };
+  assert.equal(main(config).rules.at(-1), 'MATCH,🚀 节点选择');
+});
+test('AUTO uses Proxy when a blacklist ends in DIRECT', async (t) => {
+  const { api, group } = await start(t);
+  await group('personal-proxy');
+  const defaults = await api('client-config/clash');
+  const { script } = await api(
+    'client-config/clash',
+    { ...defaults.config, fallback: 'DIRECT', directIp: false },
+    'PUT',
+  );
+  const main = runInNewContext(script + ';main');
+  const config = {
+    proxies: [{ name: '香港' }],
+    'proxy-groups': [
+      { type: 'select', name: '🎯 全球直连', proxies: ['DIRECT', 'Proxy'] },
+      { type: 'select', name: '🎬 流媒体', proxies: ['香港', 'DIRECT'] },
+      { type: 'select', name: 'Proxy', proxies: ['香港', 'DIRECT'] },
+    ],
+    rules: ['MATCH,DIRECT'],
+  };
+  assert.deepEqual(Array.from(main(config).rules), ['RULE-SET,prm-personal-proxy,Proxy', 'MATCH,DIRECT']);
+});
+
+test('category validators skip rule reads, stay format-specific and ignore edits elsewhere', async (t) => {
+  const { env, api, group, raw } = await start(t);
+  const a = await group('large'),
+    b = await group('personal');
+  const path = '/sub/sample/large.list';
+  const [first, concurrent] = await Promise.all([raw(path), raw(path)]);
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get('etag'), concurrent.headers.get('etag'));
+  const tag = first.headers.get('etag')!;
+  assert.ok(tag);
+  const refresh = (url = path) => raw(url, undefined, 'GET', { 'If-None-Match': tag });
+  const sql: string[] = [];
+  const all = env.db.all.bind(env.db);
+  env.db.all = (statement, ...args) => {
+    sql.push(statement);
+    return all(statement, ...args);
+  };
+  const cached = await refresh();
+  assert.equal(cached.status, 304);
+  assert.equal(cached.headers.get('etag'), tag);
+  assert.equal(cached.headers.get('cache-control'), 'no-cache');
+  assert.equal(cached.headers.get('x-robots-tag'), 'noindex, nofollow');
+  assert.equal(await cached.text(), '');
+  assert.ok(!sql.some((q) => /\brules\b/i.test(q)), sql.join('\n'));
+  assert.equal((await refresh('/sub/sample/large.txt')).status, 200);
+  const other = 'rulesets/' + b + '/rules';
+  const { rule } = await api(other, { value: 'personal.example' });
+  assert.equal((await refresh()).status, 304);
+  await api(other + '/' + rule.id, undefined, 'DELETE');
+  assert.equal((await refresh()).status, 304);
+  await api('rulesets/' + a, { tokenLinksEnabled: false, publicLinksEnabled: false }, 'PATCH');
+  assert.equal((await refresh()).status, 404);
+  await api('rulesets/' + a, undefined, 'DELETE');
+  assert.equal(await get(env.db, 'rev:' + a), '');
+});
+
+test('category validators follow replacements, source changes and backup restores', async (t) => {
+  const { api, raw, group } = await start(t);
+  const a = await group('alpha'),
+    b = await group('beta');
+  const path = 'rulesets/' + a;
+  let tag = '';
+  async function changed(expected: string) {
+    const r = await raw('/sub/sample/alpha.list', undefined, 'GET', { 'If-None-Match': tag });
+    assert.equal(r.status, 200);
+    assert.notEqual(r.headers.get('etag'), tag);
+    tag = r.headers.get('etag')!;
+    assert.equal((await r.text()).trim(), expected);
+  }
+  await changed('');
+  await api(path + '/rules', { value: 'manual.test' });
+  await changed('DOMAIN-SUFFIX,manual.test');
+  const saved = await api('backup');
+  assert.doesNotMatch(JSON.stringify(saved), /rev:/);
+  await api('rulesets/' + b + '/rules', { value: 'manual.test', replaceConflicts: true });
+  await changed('');
+  const { id } = await api(path + '/sources', { url: 'https://feed.example/rules' });
+  const src = path + '/sources/' + id;
+  await api(src + '/sync', {});
+  const synced = 'DOMAIN-SUFFIX,example.org\nDOMAIN,panel.test';
+  await changed(synced);
+  await api(src + '/toggle', { enabled: false });
+  await changed('');
+  await api(src + '/toggle', { enabled: true });
+  await changed(synced);
+  await api(src, { targetCategoryId: b }, 'PATCH');
+  await changed('');
+  await api('backup', saved, 'PUT');
+  await changed('DOMAIN-SUFFIX,manual.test');
+  await api('backup', saved, 'PUT');
+  await changed('DOMAIN-SUFFIX,manual.test');
+  await api('quick-add', { category: 'beta', target: 'manual.test', replaceConflicts: true });
+  await changed('');
+});
