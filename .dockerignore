@@ -1,0 +1,14 @@
+.git
+.github
+dist
+data
+node_modules
+.wrangler
+.dev.vars*
+.env*
+**/*.db*
+**/*.sqlite*
+临时文件
+*.log
+docs
+tests

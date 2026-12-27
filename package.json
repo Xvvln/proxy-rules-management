@@ -1,0 +1,47 @@
+{
+  "name": "proxy-rules-management",
+  "version": "1.0.0",
+  "type": "module",
+  "author": "XVVLN",
+  "private": true,
+  "license": "MIT",
+  "packageManager": "pnpm@10.11.1",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "tsx watch src/node.ts",
+    "lint": "eslint src tests",
+    "format": "prettier --write src tests *.ts *.mjs package.json tsconfig.json",
+    "format:check": "prettier --check src tests *.ts *.mjs package.json tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "build": "vite build && tsc -p tsconfig.server.json",
+    "start": "node dist/server/node.js",
+    "deploy": "wrangler deploy --keep-vars"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@tanstack/react-query": "^5.90.0",
+    "better-sqlite3": "^13.2.0",
+    "hono": "^4.13.26",
+    "ipaddr.js": "^2.2.0",
+    "lucide-react": "^1.81.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^22.18.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "eslint": "^9.39.0",
+    "prettier": "^3.7.0",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.0",
+    "typescript-eslint": "^8.50.0",
+    "vite": "^7.3.0",
+    "wrangler": "^4.60.0"
+  }
+}

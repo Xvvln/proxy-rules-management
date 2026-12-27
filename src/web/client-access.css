@@ -1,0 +1,356 @@
+.client-access {
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  font-size: 13px;
+}
+.client-header,
+.client-tabs,
+.format-tabs,
+.delivery-actions,
+.save-row,
+.route-name,
+.collection-title {
+  display: flex;
+  align-items: center;
+}
+.client-header {
+  padding: 0 24px;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--edge);
+}
+.client-header strong,
+.collection-title strong {
+  font-size: 15px;
+  letter-spacing: -0.25px;
+}
+.client-tabs {
+  gap: 24px;
+}
+.client-tabs button,
+.format-tabs button {
+  color: var(--mute);
+  background: none;
+  border: 0;
+  padding: 0;
+}
+.client-tabs button {
+  height: 52px;
+  border-radius: 0;
+  position: relative;
+}
+.client-tabs button:is([aria-pressed='true'], :hover) {
+  color: var(--fg);
+}
+.client-tabs [aria-pressed='true'] {
+  font-weight: 600;
+}
+.client-tabs [aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--fg);
+}
+.client-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 46fr) minmax(0, 54fr);
+}
+.client-config,
+.client-output {
+  padding: 24px;
+  display: grid;
+  min-width: 0;
+  gap: 16px;
+  align-content: start;
+}
+.client-config {
+  border-right: 1px solid var(--edge);
+}
+.client-config fieldset {
+  padding: 0;
+  border: none;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+}
+.presets,
+.format-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-radius: 6px;
+  background: var(--soft);
+  border: 1px solid var(--edge);
+  padding: 3px;
+  gap: 4px;
+}
+.presets button,
+.format-tabs button {
+  padding: 0 4px;
+  font-size: 13px;
+  height: 32px;
+  color: var(--mute);
+  border: 1px solid transparent;
+  background: none;
+  border-radius: 4px;
+}
+.presets button[aria-pressed='true'],
+.format-tabs button[aria-pressed='true'] {
+  background: var(--bg);
+  color: var(--fg);
+  border-color: var(--line);
+  font-weight: 600;
+}
+.presets button:hover,
+.format-tabs button:hover {
+  color: var(--fg);
+}
+.routes:not(:empty) {
+  display: grid;
+  gap: 10px;
+  padding: 5px 0 17px;
+  border-bottom: 1px solid var(--edge);
+}
+.routes:empty {
+  display: none;
+}
+.route-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 46%);
+  align-items: center;
+  gap: 10px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.route-row:has([role='switch']) {
+  grid-template-columns: 1fr auto;
+  min-height: 28px;
+}
+.route-name {
+  gap: 12px;
+}
+.route-name code,
+.collection-title span {
+  color: var(--mute);
+  font-size: 12px;
+}
+.route-name span {
+  position: relative;
+  padding-left: 14px;
+  font-weight: 500;
+}
+.route-name span::before {
+  content: '';
+  position: absolute;
+  top: calc(0.75em - 3px);
+  left: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.policy-input {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+.policy-input > div {
+  min-width: 0;
+}
+.route-row select,
+.route-row input {
+  height: 34px;
+  padding-block: 0;
+  font-size: 13px;
+}
+.auto-hint code {
+  font-size: inherit;
+  color: var(--fg);
+}
+.short-policy {
+  position: relative;
+}
+.short-policy select {
+  color: transparent;
+}
+.short-policy option {
+  color: var(--fg);
+  background: var(--bg);
+}
+.short-policy span {
+  position: absolute;
+  inset: 0 30px 0 11px;
+  white-space: nowrap;
+  font-size: clamp(11px, 3.3vw, 13px);
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+.save-row {
+  border-top: 1px solid var(--edge);
+  padding-top: 16px;
+}
+.save-row button {
+  height: 34px;
+}
+.client-link {
+  display: grid;
+  gap: 8px;
+  font-weight: 500;
+}
+.client-link > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.client-link input {
+  height: 36px;
+  font-size: 12px;
+  font-weight: 400;
+}
+.client-link input:not(:focus) {
+  text-overflow: ellipsis;
+}
+.client-link .copy {
+  flex: none;
+}
+.delivery-actions {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.delivery-actions button,
+.delivery-actions a {
+  height: 36px;
+  font-size: 13px;
+}
+.preview {
+  min-width: 0;
+}
+.preview summary {
+  display: inline-flex;
+  cursor: pointer;
+  gap: 5px;
+  align-items: center;
+  color: var(--mute);
+  list-style: none;
+}
+.preview summary::-webkit-details-marker {
+  display: none;
+}
+.preview summary:hover {
+  color: var(--fg);
+}
+.preview:not([open]) svg {
+  transform: rotate(-90deg);
+}
+.preview pre {
+  margin: 10px 0 0;
+  white-space: pre;
+  font-size: 12px;
+  line-height: 1.65;
+  max-height: 280px;
+}
+.client-output ol {
+  border-top: 1px solid var(--edge);
+  margin: 0;
+  padding: 18px 0 0;
+  list-style: none;
+  counter-reset: step;
+  display: grid;
+  gap: 13px;
+}
+.client-output li {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  line-height: 1.7;
+  color: var(--mute);
+}
+.client-output li:before {
+  counter-increment: step;
+  content: counter(step, decimal-leading-zero);
+  font:
+    12px ui-monospace,
+    monospace;
+  color: var(--fg);
+}
+.collection-title {
+  gap: 9px;
+  margin: 34px 0 13px;
+}
+.collection-title span {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 930px) {
+  .client-config,
+  .client-output {
+    padding: 16px;
+  }
+  .client-header {
+    padding-inline: 16px;
+  }
+  .presets button {
+    font-size: 12px;
+  }
+}
+@media (max-width: 760px) {
+  .client-header {
+    display: block;
+    padding-top: 14px;
+  }
+  .client-tabs {
+    gap: 0;
+    justify-content: space-between;
+  }
+  .client-tabs button {
+    font-size: 13px;
+    height: 44px;
+  }
+  .client-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .client-config {
+    border-right: 0;
+    border-bottom: 1px solid var(--edge);
+  }
+  .client-config fieldset,
+  .routes:not(:empty) {
+    gap: 9px;
+  }
+  .route-row select,
+  .route-row input {
+    height: 36px;
+  }
+  .route-row input {
+    font-size: 16px;
+  }
+  .client-config,
+  .client-output {
+    gap: 13px;
+  }
+  .route-name {
+    gap: 9px;
+  }
+  .client-link .copy {
+    padding-inline: 4px;
+  }
+  .collection-title {
+    margin-top: 26px;
+  }
+}
+@media (max-width: 360px) {
+  .client-header {
+    padding-inline: 10px;
+  }
+  .client-tabs button {
+    font-size: 12px;
+  }
+  .client-config,
+  .client-output {
+    padding: 12px 10px;
+  }
+  .presets button {
+    font-size: 11px;
+  }
+}

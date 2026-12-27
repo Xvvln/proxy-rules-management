@@ -1,0 +1,169 @@
+import { z } from 'zod';
+import { api } from './auth.js';
+import { RULE_TYPES, type DomainRule, type RuleConflict, type ImportPreview } from './contract.js';
+import { fail, id, pageRows, type Db, type Query } from './db.js';
+import { category, categoryForm, categoryInsert, identifier, filters, list, ordering, ranked } from './library.js';
+import { hostname, matcher, parseList, parseRule, signature, type Entry } from './parse.js';
+import { insertRows } from './sources.js';
+const form = z.object({
+  type: z.enum(RULE_TYPES).optional(),
+  value: z.string(),
+  note: z.string().max(500).default(''),
+  enabled: z.boolean().default(true),
+  replaceConflicts: z.boolean().default(false),
+  targetCategoryId: z.string().optional(),
+});
+export function manual(group: string, input: unknown, key = id()): DomainRule {
+  const row = form.parse(input);
+  const parsed = parseRule(row.value, row.type) ?? fail('无效的规则值');
+  return { ...parsed, id: key, categoryId: group, note: row.note, enabled: row.enabled, sourceId: null };
+}
+async function plan(db: Db, group: string, items: DomainRule[], edit?: string) {
+  const preview: ImportPreview = { rules: [], invalidValues: [], duplicateValues: [], conflicts: [] };
+  const old = await pageRows<Entry & RuleConflict & { categoryId: string }>(
+    db,
+    'SELECT r.id,r.value,r.type,c.name categoryName,r.categoryId FROM rules r JOIN categories c ON c.id=r.categoryId WHERE r.sourceId IS NULL AND r.id<>? ORDER BY r.rowid',
+    edit ?? '',
+  );
+  const byKey = new Map<string, typeof old>();
+  for (const item of old) {
+    const key = signature(item);
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key)!.push(item);
+  }
+  for (const rule of items) {
+    const matches = byKey.get(signature(rule)) ?? [];
+    if (matches.some((m) => m.categoryId === group)) {
+      preview.duplicateValues.push(rule.value);
+      continue;
+    }
+    if (matches.length)
+      preview.conflicts.push({ rule, matches: matches.map((m) => ({ ...m, reason: '相同规则已在其他分类' })) });
+    preview.rules.push(rule);
+  }
+  return preview;
+}
+function write(group: string, preview: ImportPreview, replace: boolean, edit?: string) {
+  const conflicts = preview.conflicts.flatMap((row) => row.matches);
+  if (conflicts.length && !replace) return null;
+  const queries: Query[] = [];
+  const remove = conflicts.map((m) => m.id);
+  if (edit) remove.push(edit);
+  if (remove.length)
+    queries.push([
+      'DELETE FROM rules WHERE sourceId IS NULL AND id IN (SELECT value FROM json_each(?))',
+      JSON.stringify(remove),
+    ]);
+  queries.push(...insertRows(group, preview.rules));
+  return queries;
+}
+api.get('/rules', async (c) => c.json(await list(c.env.db, filters.parse(c.req.query()))));
+api.post('/rules/test', async (c) => {
+  const { target } = z.object({ target: z.string().trim().min(1).max(2048) }).parse(await c.req.json());
+  const raw = hostname(target);
+  const matches = matcher(raw);
+  const sql =
+    ranked(`c.enabled AND CASE WHEN c.tokenLinksEnabled THEN ? ELSE c.publicLinksEnabled END
+    AND (r.type IN ('IP-CIDR','IP-CIDR6') OR instr(lower(?),lower(r.value))>0)`) +
+    ' AND enabled' +
+    ordering;
+  const rows = await pageRows<DomainRule & { categoryName: string }>(c.env.db, sql, c.env.RULE_TOKEN ? 1 : 0, raw);
+  const hits = [];
+  for (const r of rows)
+    if (matches(r)) {
+      hits.push({ categoryName: r.categoryName, type: r.type, value: r.value, source: r.sourceName || '手动添加' });
+      if (hits.length === 4) break;
+    }
+  return c.json({ first: hits[0] ?? null, covered: hits.slice(1) });
+});
+api.on('POST', ['/rulesets', '/rulesets/:group'], async (c) => {
+  const key = identifier.parse(c.req.param('group') ?? id());
+  await c.env.db.batch([categoryInsert(categoryForm.parse(await c.req.json()), key)]);
+  return c.json({ id: key, category: await category(c.env.db, key) }, 201);
+});
+api.patch('/rulesets/:group', async (c) => {
+  const before = await category(c.env.db, c.req.param('group'));
+  const input = categoryForm.parse({ ...before, ...(await c.req.json()) });
+  await c.env.db.batch([
+    [
+      'UPDATE categories SET name=?,enabled=?,publicLinksEnabled=?,tokenLinksEnabled=?,sortOrder=? WHERE id=?',
+      input.name,
+      +input.enabled,
+      +input.publicLinksEnabled,
+      +input.tokenLinksEnabled,
+      input.sortOrder!,
+      before.id,
+    ],
+  ]);
+  return c.json({ category: await category(c.env.db, before.id) });
+});
+api.delete('/rulesets/:group', async (c) => {
+  const [ok] = await c.env.db.batch([['DELETE FROM categories WHERE id=?', c.req.param('group')]]);
+  if (!ok) fail('分类不存在', 404);
+  return c.json({ ok: true });
+});
+const path = '/rulesets/:group/rules';
+api.post(path + '/import', async (c) => {
+  const { text, confirm, replaceConflicts } = z
+    .object({
+      text: z.string().max(5000000),
+      confirm: z.boolean().default(false),
+      replaceConflicts: z.boolean().default(false),
+    })
+    .parse(await c.req.json());
+  const db = c.env.db,
+    group = (await category(db, c.req.param('group')!)).id;
+  const parsed = parseList(text, true);
+  const preview = await plan(
+    db,
+    group,
+    parsed.rules.map((r) => manual(group, r)),
+  );
+  preview.invalidValues = parsed.invalidValues;
+  preview.duplicateValues.push(...parsed.duplicateValues);
+  if (confirm) {
+    const changes = write(group, preview, replaceConflicts);
+    if (!changes) fail('请先确认冲突', 409);
+    if (changes.length) await db.batch(changes);
+  }
+  return c.json({ preview, imported: confirm ? preview.rules.length : 0 });
+});
+api.on(['POST', 'PATCH'], [path, path + '/:key'], async (c) => {
+  const db = c.env.db,
+    origin = c.req.param('group')!,
+    key = c.req.param('key');
+  if ((c.req.method === 'PATCH') !== !!key) fail('路径无效', 404);
+  const [old] = key
+    ? await db.all<DomainRule>('SELECT * FROM rules WHERE id=? AND categoryId=? AND sourceId IS NULL', key, origin)
+    : [];
+  if (key && !old) fail('手动规则不存在', 404);
+  const body = form.parse({ ...old, enabled: old ? !!old.enabled : true, ...(await c.req.json()) });
+  const target = (await category(db, body.targetCategoryId ?? origin)).id;
+  const rule = manual(target, body, key);
+  if (old && old.categoryId === target && signature(rule) === signature(old)) {
+    await db.batch([
+      [
+        'UPDATE rules SET note=?,enabled=?,value=? WHERE id=? AND categoryId=?',
+        rule.note,
+        +rule.enabled,
+        rule.value,
+        key!,
+        origin,
+      ],
+    ]);
+  } else {
+    const preview = await plan(db, target, [rule], key);
+    if (preview.duplicateValues.length) fail('该分类已有相同规则', 409);
+    const changes = write(target, preview, body.replaceConflicts, key);
+    if (!changes) return c.json({ error: '存在冲突规则', details: { conflicts: preview.conflicts[0].matches } }, 409);
+    await db.batch(changes);
+  }
+  return c.json({ rule }, key ? 200 : 201);
+});
+api.delete('/rulesets/:group/rules/:key', async (c) => {
+  const [ok] = await c.env.db.batch([
+    ['DELETE FROM rules WHERE categoryId=? AND id=? AND sourceId IS NULL', c.req.param('group'), c.req.param('key')],
+  ]);
+  if (!ok) fail('手动规则不存在', 404);
+  return c.json({ ok: true });
+});

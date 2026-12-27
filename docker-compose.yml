@@ -1,0 +1,17 @@
+services:
+  rules:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${HOST_PORT:-5173}:5173"
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?请设置管理密码}
+      SESSION_SECRET: ${SESSION_SECRET:?请设置会话密钥}
+      RULE_TOKEN: ${RULE_TOKEN:?请设置订阅令牌}
+      BASE_URL: ${BASE_URL:-}
+      TRUST_PROXY: ${TRUST_PROXY:-true}
+      SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
+    volumes:
+      - rules-data:/app/data
+volumes:
+  rules-data:
