@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Proxy Rules Management",
+  "version": "1.0.0",
+  "description": "把当前网站添加到自托管面板中的分流规则。",
+  "permissions": ["activeTab", "storage"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "添加分流规则",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  }
+}

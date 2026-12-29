@@ -5,8 +5,9 @@ import { Download, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { CopyButton, Dialog, ErrorLine, request, useChange, values } from './common.js';
 
 function QuickAccess({ url, close }: { url: string; close: () => void }) {
-  const [ios, setIos] = useState(false);
-  const destination = url.replace(/\/api\/quick-add$/, '') + '/admin?quickAdd=';
+  const [tab, setTab] = useState('浏览器扩展');
+  const panel = url.replace(/\/api\/quick-add$/, '');
+  const destination = panel + '/admin?quickAdd=';
   const bookmark = `javascript:(()=>{if(/^https?:/.test(location.protocol)&&location.hostname)window.open(${JSON.stringify(destination)}+encodeURIComponent(location.hostname)+'#rules','_blank','noreferrer')})()`;
   const example = JSON.stringify(
     {
@@ -23,15 +24,51 @@ function QuickAccess({ url, close }: { url: string; close: () => void }) {
     <Dialog title="快捷接入" close={close}>
       <div className="stack quick-access">
         <div className="format-tabs">
-          <button aria-pressed={!ios} onClick={() => setIos(false)}>
-            浏览器书签
-          </button>
-          <button aria-pressed={ios} onClick={() => setIos(true)}>
-            iOS 快捷指令
-          </button>
+          {['浏览器扩展', '浏览器书签', 'iOS 快捷指令'].map((name) => (
+            <button key={name} aria-pressed={tab === name} onClick={() => setTab(name)}>
+              {name}
+            </button>
+          ))}
         </div>
-        {!ios ? (
+        {tab === '浏览器扩展' ? (
           <>
+            <p>
+              推荐 Chrome 和 Edge 用户安装。浏览网站时点右上角的扩展图标，填了 API Key
+              就能直接加规则，留空则打开面板帮你填好域名。
+            </p>
+            <div>
+              <div className="line">
+                面板地址
+                <div className="right">
+                  <CopyButton text={panel} label="复制地址" />
+                </div>
+              </div>
+              <code className="quick-url">{panel}</code>
+            </div>
+            <ol aria-label="浏览器扩展">
+              <li>
+                打开
+                <a href="https://github.com/XVVLN/proxy-rules-management" target="_blank" rel="noopener noreferrer">
+                  项目仓库
+                </a>
+                ，点「Code → Download ZIP」。解压后找到 <code>extension</code> 文件夹，保留在固定位置。
+              </li>
+              <li>
+                在地址栏输入 <code>edge://extensions</code>（Edge）或 <code>chrome://extensions</code>
+                （Chrome），按回车，打开「开发人员模式」或「开发者模式」。
+              </li>
+              <li>
+                Edge 点「加载解压缩的扩展」，Chrome 点「加载已解压的扩展程序」，选中 <code>extension</code> 文件夹。
+              </li>
+              <li>
+                点地址栏右侧的拼图图标，选「Proxy Rules Management」，粘贴上方地址。API Key
+                可留空，也可在本页点「生成」并复制密钥填入。点「保存设置」，如有提示，允许访问自己的面板。
+              </li>
+            </ol>
+          </>
+        ) : tab === '浏览器书签' ? (
+          <>
+            <p>不用装插件，把浏览器的一个收藏项改成“一键加规则”按钮，点它就会自动打开面板并填好当前网站域名。</p>
             <div>
               <div className="line">
                 书签代码
@@ -42,8 +79,16 @@ function QuickAccess({ url, close }: { url: string; close: () => void }) {
               <code className="quick-url">{bookmark}</code>
             </div>
             <ol aria-label="浏览器书签">
-              <li>新建浏览器书签，把代码粘贴到书签的「网址」栏并保存。</li>
-              <li>浏览网站时点击书签，确认域名和分类后保存。沿用面板登录状态，无需 API Key。</li>
+              <li>点上方「复制代码」。</li>
+              <li>
+                <b>Edge</b> 在地址栏输入 <code>edge://favorites</code>{' '}
+                并按回车，或右键收藏夹栏选「管理收藏夹」，再点「添加收藏项」。<b>Chrome</b> 右键书签栏，点「添加网页」。
+              </li>
+              <li>名称填「加规则」，把代码粘贴到「URL / 网址」栏并保存。</li>
+              <li>
+                浏览网站时点「加规则」。看不到收藏栏时，可从右上角收藏夹中找到它，或按 ⌘+L / Ctrl+L
+                输入「加规则」，选中同名书签并回车。按 ⇧+⌘+B / Ctrl+Shift+B 可常驻显示收藏栏。
+              </li>
             </ol>
           </>
         ) : (

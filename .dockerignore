@@ -11,4 +11,5 @@ node_modules
 临时文件
 *.log
 docs
+extension
 tests

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>Proxy Rules Management</title>
+    <link rel="stylesheet" href="popup.css" />
+    <script defer src="popup.js"></script>
+  </head>
+  <body>
+    <header>
+      <img src="icons/icon-48.png" width="23" height="23" alt="" />
+      <strong>Proxy Rules Management</strong>
+      <button type="button" id="toggle" class="quiet" hidden>设置</button>
+    </header>
+    <form id="settings" hidden>
+      <label>面板地址<input type="url" id="panel" placeholder="https://rules.example.com" required /></label>
+      <label
+        >API Key（可选，推荐）<input id="key" type="password" placeholder="留空则去面板确认添加" autocomplete="off"
+      /></label>
+      <button class="primary">保存设置</button>
+    </form>
+    <form id="add" hidden>
+      <div>
+        <label>网站域名<input id="target" placeholder="例如 www.bilibili.com" required /></label>
+        <button type="button" id="root" class="quiet" hidden></button>
+      </div>
+      <fieldset id="choices" hidden>
+        <legend>加入分类</legend>
+        <div id="categories"></div>
+      </fieldset>
+      <button class="primary" id="submit"></button>
+    </form>
+    <p id="status" role="status" aria-live="polite"></p>
+    <footer hidden>
+      <button id="open" class="quiet" type="button">打开管理面板 ↗</button>
+      <code id="host"></code>
+    </footer>
+  </body>
+</html>

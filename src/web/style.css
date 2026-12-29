@@ -352,6 +352,20 @@ main {
   grid-template-columns: minmax(0, 1fr);
   font-size: 13px;
 }
+.quick-access .format-tabs {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.1fr);
+}
+.quick-access .format-tabs button {
+  font-size: clamp(11px, 3.4vw, 13px);
+  padding: 0;
+}
+.quick-access p {
+  margin: 0;
+}
+.quick-access a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
 .quick-url {
   user-select: all;
 }
